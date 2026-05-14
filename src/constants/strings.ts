@@ -6,6 +6,22 @@ export const strings = {
       session: 'Session',
       insights: 'Insights',
     },
+    cat: {
+      meow: 'Meow',
+      speaker: 'Bloom',
+      greetings: [
+        'Hey, I missed you.',
+        'You found me at the perfect time.',
+        'Tiny meow, big feelings.',
+        'I saved this cozy spot for you.',
+        'Tell me what your heart is carrying.',
+        'You are safe with me right now.',
+        'Let us take one soft breath together.',
+        'I am here, paws and all.',
+        'Today can be gentle from here.',
+        'You showed up. That counts.',
+      ],
+    },
     checkIn: {
       title: 'Bloom',
       subtitle: 'What feels closest right now?',
