@@ -2,6 +2,7 @@ import { Audio } from "expo-av";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  GestureResponderEvent,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ const CAT_MOUTH_CLOSED = require("../../assets/images/1.png");
 const CAT_MOUTH_OPEN = require("../../assets/images/2.png");
 const CAT_EYES_CLOSED = require("../../assets/images/3.png");
 const CAT_MOUTH_OPEN_EYES_CLOSED = require("../../assets/images/4.png");
+const PETTING_HAND = require("../../assets/images/hand.png");
 const CAT_ASPECT_RATIO = 1024 / 1536;
 const MOUTH_FADE_DURATION = 100;
 const BLINK_FADE_DURATION = 60;
@@ -40,22 +42,34 @@ const FLOAT_ANIMATION_DURATION = 2400;
 const TALKING_MOTION_FADE_DURATION = 180;
 const TAP_REACTION_DURATION = 140;
 const BUBBLE_ASPECT_RATIO = 360 / 156;
+const PETTING_HAND_SIZE = 56;
+const PETTING_DRAG_THRESHOLD = 8;
 
 const SOUND_MODULES = [
   require("../../assets/sounds/meow1.wav"),
   require("../../assets/sounds/meow2.wav"),
   require("../../assets/sounds/meow3.wav"),
 ];
+const PURR_SOUND_MODULE = require("../../assets/sounds/purr.mp3");
 
 const randomBetween = (min: number, max: number) =>
   min + Math.random() * (max - min);
 
 export function CatScreen() {
   const [isTalking, setIsTalking] = useState(false);
+  const [isPurring, setIsPurring] = useState(false);
+  const [isPettingHandVisible, setIsPettingHandVisible] = useState(false);
   const [greeting, setGreeting] = useState<string | null>(null);
   const activeSoundRef = useRef<Audio.Sound | null>(null);
+  const purrSoundRef = useRef<Audio.Sound | null>(null);
+  const didLongPressRef = useRef(false);
+  const isStartingPurrRef = useRef(false);
+  const pressStartRef = useRef({ x: 0, y: 0 });
   const mouthAnimation = useRef(new Animated.Value(0)).current;
   const blinkAnimation = useRef(new Animated.Value(0)).current;
+  const purrAnimation = useRef(new Animated.Value(0)).current;
+  const pettingHandX = useRef(new Animated.Value(0)).current;
+  const pettingHandY = useRef(new Animated.Value(0)).current;
   const idleScaleX = useRef(new Animated.Value(1)).current;
   const idleScaleY = useRef(new Animated.Value(1)).current;
   const floatAnimation = useRef(new Animated.Value(0)).current;
@@ -107,6 +121,31 @@ export function CatScreen() {
     mouthAnimation,
     blinkAnimation,
   );
+
+  const configureAudio = useCallback(
+    () =>
+      Audio.setAudioModeAsync({
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: true,
+        staysActiveInBackground: false,
+      }),
+    [],
+  );
+
+  const updatePettingHandPosition = useCallback(
+    (event: GestureResponderEvent) => {
+      pettingHandX.setValue(event.nativeEvent.pageX - PETTING_HAND_SIZE * 0.42);
+      pettingHandY.setValue(event.nativeEvent.pageY - PETTING_HAND_SIZE * 0.58);
+    },
+    [pettingHandX, pettingHandY],
+  );
+
+  const handleCatPressIn = useCallback((event: GestureResponderEvent) => {
+    pressStartRef.current = {
+      x: event.nativeEvent.pageX,
+      y: event.nativeEvent.pageY,
+    };
+  }, []);
 
   const createBlinkAnimation = useCallback(
     () =>
@@ -188,17 +227,19 @@ export function CatScreen() {
   const handleMeow = useCallback(async () => {
     let sound: Audio.Sound | null = null;
 
+    if (purrSoundRef.current) {
+      await purrSoundRef.current.unloadAsync();
+      purrSoundRef.current = null;
+      setIsPurring(false);
+    }
+
     if (activeSoundRef.current) {
       await activeSoundRef.current.unloadAsync();
       activeSoundRef.current = null;
     }
 
     try {
-      await Audio.setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: true,
-        staysActiveInBackground: false,
-      });
+      await configureAudio();
 
       const module =
         SOUND_MODULES[Math.floor(Math.random() * SOUND_MODULES.length)];
@@ -237,9 +278,95 @@ export function CatScreen() {
         console.warn(error);
       }
     }
+  }, [configureAudio]);
+
+  const startPurring = useCallback(async (event: GestureResponderEvent) => {
+    didLongPressRef.current = true;
+    updatePettingHandPosition(event);
+    setIsPettingHandVisible(true);
+
+    if (purrSoundRef.current || isStartingPurrRef.current) {
+      return;
+    }
+
+    isStartingPurrRef.current = true;
+
+    if (activeSoundRef.current) {
+      await activeSoundRef.current.unloadAsync();
+      activeSoundRef.current = null;
+      setIsTalking(false);
+    }
+
+    let sound: Audio.Sound | null = null;
+
+    try {
+      await configureAudio();
+
+      const result = await Audio.Sound.createAsync(PURR_SOUND_MODULE, {
+        isLooping: true,
+        shouldPlay: false,
+        volume: 0.85,
+      });
+      sound = result.sound;
+      purrSoundRef.current = sound;
+      setIsPurring(true);
+
+      await sound.playFromPositionAsync(0);
+    } catch (error) {
+      if (purrSoundRef.current === sound) {
+        purrSoundRef.current = null;
+      }
+
+      setIsPurring(false);
+      await sound?.unloadAsync();
+
+      if (__DEV__) {
+        console.warn(error);
+      }
+    } finally {
+      isStartingPurrRef.current = false;
+    }
+  }, [configureAudio, updatePettingHandPosition]);
+
+  const stopPurring = useCallback(async () => {
+    setIsPettingHandVisible(false);
+    isStartingPurrRef.current = false;
+
+    if (!purrSoundRef.current) {
+      return;
+    }
+
+    const sound = purrSoundRef.current;
+    purrSoundRef.current = null;
+    setIsPurring(false);
+    await sound.unloadAsync();
   }, []);
 
+  const handleCatPressMove = useCallback(
+    (event: GestureResponderEvent) => {
+      updatePettingHandPosition(event);
+
+      if (purrSoundRef.current || isStartingPurrRef.current) {
+        return;
+      }
+
+      const dx = event.nativeEvent.pageX - pressStartRef.current.x;
+      const dy = event.nativeEvent.pageY - pressStartRef.current.y;
+      const distance = Math.hypot(dx, dy);
+
+      if (distance >= PETTING_DRAG_THRESHOLD) {
+        startPurring(event);
+      }
+    },
+    [startPurring, updatePettingHandPosition],
+  );
+
   const handleCatPress = useCallback(() => {
+    if (didLongPressRef.current) {
+      didLongPressRef.current = false;
+      return;
+    }
+
     setGreeting(getRandomCatGreeting());
     playTapReaction();
     playImmediateBlink();
@@ -249,11 +376,20 @@ export function CatScreen() {
   useEffect(() => {
     mouthAnimation.stopAnimation();
     Animated.timing(mouthAnimation, {
-      toValue: isTalking ? 1 : 0,
+      toValue: isTalking && !isPurring ? 1 : 0,
       duration: MOUTH_FADE_DURATION,
       useNativeDriver: true,
     }).start();
-  }, [isTalking, mouthAnimation]);
+  }, [isPurring, isTalking, mouthAnimation]);
+
+  useEffect(() => {
+    purrAnimation.stopAnimation();
+    Animated.timing(purrAnimation, {
+      toValue: isPurring ? 1 : 0,
+      duration: MOUTH_FADE_DURATION,
+      useNativeDriver: true,
+    }).start();
+  }, [isPurring, purrAnimation]);
 
   useEffect(() => {
     Animated.timing(talkingMotionAnimation, {
@@ -388,6 +524,8 @@ export function CatScreen() {
     return () => {
       activeSoundRef.current?.unloadAsync();
       activeSoundRef.current = null;
+      purrSoundRef.current?.unloadAsync();
+      purrSoundRef.current = null;
     };
   }, []);
 
@@ -433,7 +571,12 @@ export function CatScreen() {
       ) : null}
       <Pressable
         accessibilityRole="button"
+        delayLongPress={250}
+        onLongPress={startPurring}
         onPress={handleCatPress}
+        onPressIn={handleCatPressIn}
+        onPressMove={handleCatPressMove}
+        onPressOut={stopPurring}
         style={[styles.cat, { width: catWidth, height: catHeight }]}
       >
         <Animated.View style={[styles.catFrame, catIdleStyle]}>
@@ -457,8 +600,30 @@ export function CatScreen() {
             source={CAT_MOUTH_OPEN_EYES_CLOSED}
             style={[styles.catLayer, { opacity: openMouthClosedEyesOpacity }]}
           />
+          <Animated.Image
+            resizeMode="contain"
+            source={CAT_EYES_CLOSED}
+            style={[styles.catLayer, { opacity: purrAnimation }]}
+          />
         </Animated.View>
       </Pressable>
+      {isPettingHandVisible ? (
+        <Animated.Image
+          pointerEvents="none"
+          resizeMode="contain"
+          source={PETTING_HAND}
+          style={[
+            styles.pettingHand,
+            {
+              transform: [
+                { translateX: pettingHandX },
+                { translateY: pettingHandY },
+                { rotate: "-12deg" },
+              ],
+            },
+          ]}
+        />
+      ) : null}
     </View>
   );
 }
@@ -524,5 +689,13 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     width: "100%",
     height: "100%",
+  },
+  pettingHand: {
+    height: PETTING_HAND_SIZE,
+    left: 0,
+    position: "absolute",
+    top: 0,
+    width: PETTING_HAND_SIZE,
+    zIndex: 4,
   },
 });
